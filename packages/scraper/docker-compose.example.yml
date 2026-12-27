@@ -5,7 +5,7 @@ services:
       dockerfile: packages/scraper/Dockerfile
     restart: unless-stopped
     environment:
-      SOURCE_BASE_URL: https://open-lat.inja777.com
+      SOURCE_ENTRY_URL: https://tp2h5.example/?token=replace-with-token&api=base64-api-urls
       INGEST_URL: https://your-pages-domain.example/api/internal/ingest
       INGEST_SECRET: replace-with-a-long-random-secret
       SCRAPE_INTERVAL_SECONDS: "60"

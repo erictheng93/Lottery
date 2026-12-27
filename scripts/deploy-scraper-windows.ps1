@@ -1,5 +1,6 @@
 [CmdletBinding()]
 param(
+    [string]$SourceEntryUrl,
     [string]$IngestUrl,
     [string]$IngestSecret,
     [int]$ScrapeIntervalSeconds = 60,
@@ -103,6 +104,10 @@ if (-not (Test-Path $composePath)) {
 
 if ((-not (Test-Path $envPath)) -or $Reconfigure) {
     Write-Host 'Creating scraper .env configuration...'
+    $resolvedSourceEntryUrl = Read-SecretValue `
+        -Name 'SourceEntryUrl' `
+        -Prompt 'Full H5 SOURCE_ENTRY_URL (contains token and api query params)' `
+        -Provided $SourceEntryUrl
     $resolvedIngestUrl = Read-PlainValue `
         -Name 'IngestUrl' `
         -Prompt 'Pages ingest URL, for example https://your-domain.pages.dev/api/internal/ingest' `
@@ -113,7 +118,7 @@ if ((-not (Test-Path $envPath)) -or $Reconfigure) {
         -Provided $IngestSecret
 
     $envLines = @(
-        'SOURCE_BASE_URL=https://open-lat.inja777.com',
+        "SOURCE_ENTRY_URL=$(ConvertTo-DotEnvValue $resolvedSourceEntryUrl)",
         "INGEST_URL=$(ConvertTo-DotEnvValue $resolvedIngestUrl)",
         "INGEST_SECRET=$(ConvertTo-DotEnvValue $resolvedIngestSecret)",
         "SCRAPE_INTERVAL_SECONDS=$ScrapeIntervalSeconds",

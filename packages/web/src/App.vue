@@ -8,7 +8,7 @@ import DrawTable from '@/components/DrawTable.vue';
 import ThemeToggle from '@/components/ThemeToggle.vue';
 
 
-const DEFAULT_GAME = 'wg539b';
+const DEFAULT_GAME = 'tw539_1m';
 
 const games = ref<GameInfo[]>([]);
 const currentGame = ref(DEFAULT_GAME);
@@ -41,7 +41,7 @@ onMounted(async () => {
     gamesError.value = false;
   } catch {
     gamesError.value = true;
-    games.value = [{ id: DEFAULT_GAME, name: 'WG視訊539 B', numCount: 5 }];
+    games.value = [{ id: DEFAULT_GAME, name: '539 1分彩', numCount: 5 }];
   }
 });
 

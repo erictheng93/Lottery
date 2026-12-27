@@ -87,7 +87,7 @@ describe('ingestDraws', () => {
     const result = await ingestDraws(
       { DB: db },
       {
-        game_id: 'wg539b',
+        game_id: 'tw539_1m',
         draws: [
           {
             period_id: '20260619001',
@@ -112,7 +112,7 @@ describe('ingestDraws', () => {
     expect(result).toEqual({ inserted: 1, skipped: 2, errors: 0, total: 3 });
     expect(db.drawRows).toHaveLength(1);
     expect(db.drawRows[0]).toMatchObject({
-      game_id: 'wg539b',
+      game_id: 'tw539_1m',
       period_id: '20260619001',
       draw_time: '2026-06-19T12:00:00',
       numbers: '[1,12,23,34,45]',
@@ -121,7 +121,7 @@ describe('ingestDraws', () => {
     });
     expect(db.logRows).toEqual([
       {
-        game_id: 'wg539b',
+        game_id: 'tw539_1m',
         status: 'success',
         period_id: null,
         message: 'Ingest: 1 inserted, 2 skipped, 0 errors',
@@ -132,7 +132,7 @@ describe('ingestDraws', () => {
   test('treats duplicate draw inserts as skipped', async () => {
     const db = new FakeD1Database();
     const payload = {
-      game_id: 'wg539b',
+      game_id: 'tw539_1m',
       draws: [
         {
           period_id: '20260619001',
