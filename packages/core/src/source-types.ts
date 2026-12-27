@@ -1,17 +1,13 @@
-export interface CsrfData {
-  token: string;
-  cookie: string;
+export interface TrendHistoryItem {
+  issue: string;
+  code: string;
+  codeStyle: string | null;
+  saleStartTime: string | null;
 }
 
-export interface InitListItem {
-  preDrawCode: string[];
-  preDrawIssue: string;
-  preDrawTime: string;
-}
-
-export interface AjaxOtherInfoResponse {
-  playkey: string;
-  isData: string;
-  ptype: string;
-  initlist: string;
+export interface TrendHistoryResponse {
+  code: number;
+  msg: string;
+  sign?: string | null;
+  data: TrendHistoryItem[] | null;
 }

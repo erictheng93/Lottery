@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS stats_cache (
 
 CREATE TABLE IF NOT EXISTS scrape_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    game_id TEXT NOT NULL DEFAULT 'wg539b',
+    game_id TEXT NOT NULL DEFAULT 'tw539_1m',
     status TEXT NOT NULL,
     period_id TEXT,
     message TEXT,

@@ -1,16 +1,16 @@
 import {
-  type AjaxOtherInfoResponse,
-  type CsrfData,
   type GameConfig,
   type IngestPayload,
-  type InitListItem,
+  type TrendHistoryItem,
+  type TrendHistoryResponse,
 } from '@lottery/core';
 
-const BROWSER_HEADERS = {
+const API_HEADERS = {
   'User-Agent':
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-  Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+  Accept: 'application/json, text/plain, */*',
   'Accept-Language': 'zh-TW,zh;q=0.9,en;q=0.8',
+  device: '1',
 };
 
 async function fetchWithTimeout(
@@ -27,116 +27,199 @@ async function fetchWithTimeout(
   }
 }
 
-function extractCookies(setCookie: string): string {
-  return setCookie
-    .split(',')
-    .map((cookie) => cookie.split(';')[0].trim())
+export const DEFAULT_SOURCE_BASE_URLS =
+  'https://tp2api.hfp7f9.com:10151,https://tp2api-cf.17nohb.com:2083';
+
+export interface ParsedSourceEntry {
+  token: string;
+  baseUrls: string[];
+}
+
+export function parseSourceBaseUrls(raw: string): string[] {
+  return raw
+    .split(/[|,]/g)
+    .map((url) => url.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+}
+
+export function parseSourceEntryUrl(entryUrl: string): ParsedSourceEntry {
+  let url: URL;
+  try {
+    url = new URL(entryUrl.trim());
+  } catch {
+    throw new Error('SOURCE_ENTRY_URL must be a valid URL');
+  }
+
+  const token = url.searchParams.get('token')?.trim();
+  if (!token) {
+    throw new Error('SOURCE_ENTRY_URL is missing required query parameter: token');
+  }
+
+  const apiParam = url.searchParams.get('api')?.trim();
+  if (!apiParam) {
+    return { token, baseUrls: [] };
+  }
+
+  const decoded = Buffer.from(apiParam, 'base64').toString('utf8');
+  const baseUrls = parseSourceBaseUrls(decoded).filter((candidate) =>
+    /^https?:\/\//i.test(candidate)
+  );
+  if (baseUrls.length === 0) {
+    throw new Error(
+      'SOURCE_ENTRY_URL has invalid base64 api parameter (no http/https URLs found)'
+    );
+  }
+
+  return { token, baseUrls };
+}
+
+export function resolveSourceConfig(
+  env: Record<string, string | undefined>
+): { sourceBaseUrl: string; sourceToken: string } {
+  const entryUrl = env.SOURCE_ENTRY_URL?.trim();
+  if (entryUrl) {
+    const parsed = parseSourceEntryUrl(entryUrl);
+    const sourceToken = env.SOURCE_TOKEN?.trim() || parsed.token;
+    const sourceBaseUrl =
+      env.SOURCE_BASE_URL?.trim() ||
+      (parsed.baseUrls.length > 0
+        ? parsed.baseUrls.join(',')
+        : DEFAULT_SOURCE_BASE_URLS);
+    return { sourceBaseUrl, sourceToken };
+  }
+
+  const sourceToken = env.SOURCE_TOKEN?.trim();
+  if (!sourceToken) {
+    throw new Error('SOURCE_ENTRY_URL or SOURCE_TOKEN is required');
+  }
+
+  return {
+    sourceBaseUrl: env.SOURCE_BASE_URL?.trim() || DEFAULT_SOURCE_BASE_URLS,
+    sourceToken,
+  };
+}
+
+export function deriveDrawTime(
+  issue: string,
+  saleStartTime: string | null | undefined,
+  intervalMinutes: number
+): string {
+  const match = issue.trim().match(/^(\d{4})(\d{2})(\d{2})-(\d+)$/);
+  if (match && intervalMinutes > 0) {
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    const seq = Number(match[4]);
+
+    if (seq > 0) {
+      const utcMs =
+        Date.UTC(year, month - 1, day, 0, 0, 0) + seq * intervalMinutes * 60_000;
+      const d = new Date(utcMs);
+      const yyyy = String(d.getUTCFullYear()).padStart(4, '0');
+      const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+      const dd = String(d.getUTCDate()).padStart(2, '0');
+      const hh = String(d.getUTCHours()).padStart(2, '0');
+      const mi = String(d.getUTCMinutes()).padStart(2, '0');
+      return `${yyyy}-${mm}-${dd}T${hh}:${mi}:00`;
+    }
+  }
+
+  const datePart = saleStartTime?.trim();
+  if (datePart && /^\d{4}-\d{2}-\d{2}$/.test(datePart)) {
+    return `${datePart}T00:00:00`;
+  }
+  return new Date().toISOString().slice(0, 19);
+}
+
+export function parseDrawNumbers(code: string | null | undefined): number[] {
+  if (!code) return [];
+  return code
+    .trim()
+    .split(/[,\s]+/)
     .filter(Boolean)
-    .join('; ');
+    .map((part) => Number(part));
 }
 
 export function buildIngestPayload(
   game: GameConfig,
-  items: InitListItem[]
+  items: TrendHistoryItem[]
 ): IngestPayload {
   return {
     game_id: game.id,
     draws: items.map((item) => ({
-      period_id: item.preDrawIssue.trim(),
-      draw_time: item.preDrawTime.replace('<br>', 'T'),
-      numbers: item.preDrawCode.map(Number),
+      period_id: item.issue.trim(),
+      draw_time: deriveDrawTime(
+        item.issue,
+        item.saleStartTime,
+        game.intervalMinutes
+      ),
+      numbers: parseDrawNumbers(item.code),
       raw_data: item,
     })),
   };
 }
 
 export class SourceClient {
-  private csrf: CsrfData | null = null;
+  private readonly baseUrls: string[];
 
   constructor(
-    private readonly sourceBaseUrl: string,
+    sourceBaseUrl: string,
+    private readonly sourceToken: string,
     private readonly timeoutMs: number
-  ) {}
-
-  async fetchHistory(game: GameConfig, range: number): Promise<InitListItem[]> {
-    const csrf = await this.getCsrf();
-    try {
-      return await this.postHistory(game, range, csrf);
-    } catch (error) {
-      if (error instanceof Error && error.message === 'CSRF_EXPIRED') {
-        const refreshed = await this.refreshCsrf();
-        return this.postHistory(game, range, refreshed);
-      }
-      throw error;
+  ) {
+    this.baseUrls = parseSourceBaseUrls(sourceBaseUrl);
+    if (this.baseUrls.length === 0) {
+      throw new Error('SOURCE_BASE_URL must contain at least one valid URL');
     }
   }
 
-  private async getCsrf(): Promise<CsrfData> {
-    if (this.csrf) return this.csrf;
-    return this.refreshCsrf();
-  }
-
-  private async refreshCsrf(): Promise<CsrfData> {
-    const res = await fetchWithTimeout(
-      `${this.sourceBaseUrl}/nowopen/WN2WSJLHC`,
-      { headers: BROWSER_HEADERS },
-      this.timeoutMs
-    );
-    const html = await res.text();
-    const tokenMatch = html.match(/id="_token"[^>]*value="([^"]+)"/);
-    if (!tokenMatch) {
-      throw new Error(`Failed to parse CSRF _token from source status=${res.status}`);
-    }
-
-    this.csrf = {
-      token: tokenMatch[1],
-      cookie: extractCookies(res.headers.get('set-cookie') ?? ''),
-    };
-    return this.csrf;
-  }
-
-  private async postHistory(
+  async fetchHistory(
     game: GameConfig,
-    range: number,
-    csrf: CsrfData
-  ): Promise<InitListItem[]> {
-    const body = new URLSearchParams({
-      playkey: game.playkey,
-      page: 'nowopen',
-      range: String(range),
-      date: '',
-      type: 'range',
-      _token: csrf.token,
-    });
+    range: number
+  ): Promise<TrendHistoryItem[]> {
+    let lastError: unknown;
 
+    for (const baseUrl of this.baseUrls) {
+      try {
+        return await this.fetchFromBaseUrl(baseUrl, game, range);
+      } catch (error) {
+        lastError = error;
+      }
+    }
+
+    throw lastError instanceof Error
+      ? lastError
+      : new Error(String(lastError ?? 'Failed to fetch history'));
+  }
+
+  private async fetchFromBaseUrl(
+    baseUrl: string,
+    game: GameConfig,
+    range: number
+  ): Promise<TrendHistoryItem[]> {
+    const url = `${baseUrl}/coron/trendGraph/chart/history?ticketId=${game.ticketId}&num=${range}`;
     const res = await fetchWithTimeout(
-      `${this.sourceBaseUrl}/ajax_other_info`,
+      url,
       {
-        method: 'POST',
         headers: {
-          ...BROWSER_HEADERS,
-          'Content-Type': 'application/x-www-form-urlencoded',
-          Cookie: csrf.cookie,
-          'X-Requested-With': 'XMLHttpRequest',
+          ...API_HEADERS,
+          token: this.sourceToken,
         },
-        body: body.toString(),
       },
       this.timeoutMs
     );
 
-    if (res.status === 419 || res.status === 403) {
-      this.csrf = null;
-      throw new Error('CSRF_EXPIRED');
-    }
     if (!res.ok) {
-      throw new Error(`ajax_other_info returned ${res.status}`);
+      throw new Error(`chart/history returned ${res.status} from ${baseUrl}`);
     }
 
-    const raw = (await res.json()) as AjaxOtherInfoResponse;
-    if (raw.isData !== '1') {
-      return [];
+    const raw = (await res.json()) as TrendHistoryResponse;
+    if (raw.code !== 0) {
+      throw new Error(
+        `chart/history error code=${raw.code} msg=${raw.msg} from ${baseUrl}`
+      );
     }
 
-    return JSON.parse(raw.initlist) as InitListItem[];
+    return Array.isArray(raw.data) ? raw.data : [];
   }
 }

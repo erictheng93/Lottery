@@ -1,8 +1,13 @@
 import { GAMES, type IngestPayload } from '@lottery/core';
-import { buildIngestPayload, SourceClient } from './source';
+import {
+  buildIngestPayload,
+  resolveSourceConfig,
+  SourceClient,
+} from './source';
 
 interface ScraperConfig {
   sourceBaseUrl: string;
+  sourceToken: string;
   ingestUrl: string;
   ingestSecret: string;
   range: number;
@@ -29,8 +34,10 @@ function readNumberEnv(name: string, defaultValue: number): number {
 }
 
 function loadConfig(): ScraperConfig {
+  const { sourceBaseUrl, sourceToken } = resolveSourceConfig(process.env);
   return {
-    sourceBaseUrl: process.env.SOURCE_BASE_URL ?? 'https://open-lat.inja777.com',
+    sourceBaseUrl,
+    sourceToken,
     ingestUrl: readRequiredEnv('INGEST_URL'),
     ingestSecret: readRequiredEnv('INGEST_SECRET'),
     range: Math.min(Math.max(readNumberEnv('BACKFILL_RANGE', 5), 1), 100),
@@ -64,7 +71,11 @@ async function postIngest(config: ScraperConfig, payload: IngestPayload) {
 }
 
 async function runScrapeCycle(config: ScraperConfig): Promise<void> {
-  const source = new SourceClient(config.sourceBaseUrl, config.fetchTimeoutMs);
+  const source = new SourceClient(
+    config.sourceBaseUrl,
+    config.sourceToken,
+    config.fetchTimeoutMs
+  );
   const startedAt = new Date().toISOString();
   console.log(JSON.stringify({ event: 'cycle_start', started_at: startedAt }));
 
